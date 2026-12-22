@@ -1,0 +1,27 @@
+{
+  "name": "rosahoiva",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run prisma:generate --workspace=backend && npm run build --workspace=frontend",
+    "migrate:deploy": "npm run prisma:migrate:deploy --workspace=backend",
+    "seed:test-users": "npm run prisma:seed-test-users --workspace=backend",
+    "start": "npm start --workspace=backend"
+  },
+  "allowScripts": {
+    "@prisma/client@5.22.0": true,
+    "prisma@5.22.0": true,
+    "@prisma/engines@5.22.0": true,
+    "esbuild@0.25.12": true
+  },
+  "overrides": {
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+frontend/dist/
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/.vapid.json
+siteground-ssh/
+backend/prisma/*.db
+backend/prisma/*.db-*
+backend/uploads/*
+rosahoiva-siteground-staging/
+rosahoiva-siteground.zip

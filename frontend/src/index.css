@@ -1,0 +1,81 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+/* Pakolliset säännöt modaaliselle <dialog>-elementille (estää taustasivun vierityksen) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(3px);
+}
+
+/* Saavutettava näkymätön apuluokka ruudunlukijoille */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Näkyvä :focus-visible-korostus kaikille interaktiivisille elementeille */
+:where(a:any-link, button, input, select, textarea):focus-visible {
+  outline: 3px solid #14532d;
+  outline-offset: 2px;
+}
+
+/* Lomakevirheet näytetään vasta käyttäjän vuorovaikutuksen jälkeen (:user-invalid) */
+.field-input {
+  font-size: max(1rem, 1em);
+  min-height: 48px;
+}
+
+.field-input:is(:user-invalid, .user-invalid-fallback) {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+
+.field-input:is(:user-valid) {
+  border-color: #059669;
+}
+
+.field-input:is(:user-invalid, .user-invalid-fallback) ~ .field-error {
+  display: block;
+}
+
+.field-error {
+  display: none;
+}
+
+/* Mukautettu hoitaja-ikoni Leaflet-kartalla */
+.nurse-marker-wrapper {
+  background: transparent;
+  border: none;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(22, 101, 52, 0.55);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px rgba(22, 101, 52, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(22, 101, 52, 0);
+  }
+}
+
+.nurse-pin-pulse {
+  animation: pulse-ring 2s infinite;
+}

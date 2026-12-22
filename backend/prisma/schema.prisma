@@ -1,0 +1,97 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String        @id @default(uuid())
+  username     String        @unique
+  pinCode      String        // bcrypt-hajautettu PIN-koodi
+  name         String
+  title        String        @default("Lähihoitaja")
+  phone        String?
+  role         String        @default("HOITAJA") // "HOITAJA" | "ADMIN"
+  mustChangePin Boolean      @default(false)
+  authVersion  Int           @default(0)
+  createdAt    DateTime      @default(now())
+
+  workShifts   WorkShift[]
+  absences     Absence[]
+  readReceipts ReadReceipt[]
+  sentMessages ChatMessage[] @relation("SentMessages")
+  recvMessages ChatMessage[] @relation("RecvMessages")
+  pushSubs     PushSubscription[]
+}
+
+model WorkShift {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startTime  DateTime  @default(now())
+  startLat   Float?
+  startLng   Float?
+  endTime    DateTime?
+  endLat     Float?
+  endLng     Float?
+  isActive   Boolean   @default(true)
+}
+
+model Absence {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String   // "Sairausloma" | "Lapsen sairaus" | "Muu poissaolo"
+  details   String?
+  startDate DateTime
+  endDate   DateTime
+  status    String   @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED"
+  createdAt DateTime @default(now())
+}
+
+model Instruction {
+  id        String        @id @default(uuid())
+  title     String
+  category  String        @default("Yleinen")
+  content   String?
+  fileUrl   String?
+  fileName  String?
+  fileType  String?
+  createdAt DateTime      @default(now())
+  receipts  ReadReceipt[]
+}
+
+model ReadReceipt {
+  id            String      @id @default(uuid())
+  instructionId String
+  userId        String
+  readAt        DateTime    @default(now())
+  instruction   Instruction @relation(fields: [instructionId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([instructionId, userId])
+}
+
+model ChatMessage {
+  id         String   @id @default(uuid())
+  senderId   String
+  receiverId String
+  text       String
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  sender     User     @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User     @relation("RecvMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+}
