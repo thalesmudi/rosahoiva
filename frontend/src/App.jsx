@@ -4,7 +4,6 @@ import {
   BookOpen,
   CalendarOff,
   Clock,
-  HeartHandshake,
   LogOut,
   MapPin,
   MessageSquare
@@ -135,11 +134,11 @@ export default function App() {
       <header className="sticky top-0 z-20 border-b border-green-100 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-green-800 text-white shadow-sm">
-              <HeartHandshake className="h-5 w-5" aria-hidden="true" />
-            </div>
+            <a href="https://time.rosahoiva.fi" aria-label="RosaHoiva etusivu" className="flex h-10 w-10 items-center justify-center rounded-xl bg-green-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-green-600 focus:ring-offset-2">
+              <img src="/icon.svg" alt="" className="h-8 w-8" />
+            </a>
             <div>
-              <h1 className="text-lg font-extrabold leading-tight text-slate-900">RosaHoiva</h1>
+              <a href="https://time.rosahoiva.fi" className="text-lg font-extrabold leading-tight text-slate-900 hover:text-green-800">RosaHoiva</a>
               <p className="text-xs text-slate-500">
                 {auth.user.name} •{' '}
                 <span className="font-semibold text-green-800">{auth.user.role}</span>

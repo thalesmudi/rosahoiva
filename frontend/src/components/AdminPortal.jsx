@@ -5,11 +5,14 @@ import {
   MessageSquare,
   Phone,
   Search,
+  Square,
   UserPlus,
   Users
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import ModalDialog from './ModalDialog';
+import AdminShiftReport from './AdminShiftReport';
+import { escapeHtml } from '../lib/html';
 
 const STATUS_FILTERS = [
   { value: 'ALL', label: 'Kaikki' },
@@ -54,6 +57,7 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
   const [newPhone, setNewPhone] = useState('');
   const [addError, setAddError] = useState('');
   const [savingUser, setSavingUser] = useState(false);
+  const [endingShiftFor, setEndingShiftFor] = useState(null);
 
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -87,7 +91,7 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
       setEmployees((prev) =>
         prev.map((emp) => {
           const found = locs.find((l) => l.userId === emp.id);
-          return found ? { ...emp, liveLocation: found, status: 'TYÖVUOROSSA' } : emp;
+          return { ...emp, liveLocation: found || null };
         })
       );
     };
@@ -114,7 +118,7 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
     const map = L.map(mapContainerRef.current).setView([60.1699, 24.9384], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
@@ -145,8 +149,8 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
     for (const loc of liveLocations) {
       const icon = L.divIcon({
         className: 'nurse-marker-wrapper',
-        html: `<div class="nurse-pin-pulse flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-green-800 text-xs font-bold text-white shadow-lg">${initialsOf(
-          loc.name
+        html: `<div class="nurse-pin-pulse flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-green-800 text-xs font-bold text-white shadow-lg">${escapeHtml(
+          initialsOf(loc.name)
         )}</div>`,
         iconSize: [36, 36],
         iconAnchor: [18, 18]
@@ -154,12 +158,12 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
 
       const popupHtml = `
         <div style="font-family: system-ui, sans-serif; min-width: 160px;">
-          <strong style="color:#0f172a; font-size:14px;">${loc.name}</strong><br/>
+          <strong style="color:#0f172a; font-size:14px;">${escapeHtml(loc.name)}</strong><br/>
           <span style="color:#059669; font-weight:600; font-size:12px;">● Työvuorossa</span><br/>
           <span style="color:#475569; font-size:12px;">Päivitetty: ${new Date(
             loc.updatedAt
           ).toLocaleTimeString('fi-FI')}</span>
-          ${loc.simulated ? '<br/><em style="color:#166534; font-size:11px;">Testisijainti</em>' : ''}
+          ${Number.isFinite(loc.accuracy) ? `<br/><span style="color:#475569; font-size:12px;">Tarkkuus: ±${Math.round(loc.accuracy)} m</span>` : ''}
         </div>
       `;
 
@@ -226,8 +230,22 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
     }
   };
 
+  const handleForceEndShift = async (employee) => {
+    setEndingShiftFor(employee.id);
+    try {
+      await apiFetch(`/api/shifts/admin/${employee.id}/end`, { token, method: 'POST' });
+      await loadEmployees();
+      onAnnounce?.(`Työvuoro päätettiin ylläpidon toimesta: ${employee.name}.`);
+    } catch (err) {
+      onAnnounce?.(err.message);
+    } finally {
+      setEndingShiftFor(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <AdminShiftReport token={token} onAnnounce={onAnnounce} />
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase text-slate-500">Hoitajia yhteensä</p>
@@ -251,7 +269,7 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
               Reaaliaikainen sijaintikartta (OpenStreetMap)
             </h2>
             <p className="text-xs text-slate-500">
-              Kartalla näkyvät vain työvuorossa olevat hoitajat (GDPR-suojattu).
+              Sijainti poistuu kartalta, jos sitä ei päivitetä kahteen minuuttiin.
             </p>
           </div>
           <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-900">
@@ -331,7 +349,7 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
         ) : (
           <ul className="divide-y divide-slate-100">
             {filteredEmployees.map((emp) => {
-              const live = liveLocations.find((l) => l.userId === emp.id) || emp.liveLocation;
+              const live = liveLocations.find((l) => l.userId === emp.id) || null;
               return (
                 <li
                   key={emp.id}
@@ -361,6 +379,9 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
                           </span>
                         ) : null}
                       </p>
+                      {emp.activeShift?.isActive && !live && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">GPS-sijainti vanhentunut tai ei saatavilla</p>
+                      )}
                     </div>
                   </div>
 
@@ -373,6 +394,17 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
                       >
                         <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
                         Näytä kartalla
+                      </button>
+                    )}
+                    {emp.activeShift?.isActive && (
+                      <button
+                        type="button"
+                        disabled={endingShiftFor === emp.id}
+                        onClick={() => handleForceEndShift(emp)}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-60"
+                      >
+                        <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                        {endingShiftFor === emp.id ? 'Päätetään…' : 'Päätä työvuoro'}
                       </button>
                     )}
                     <button

@@ -8,16 +8,16 @@ generator client {
 }
 
 model User {
-  id           String        @id @default(uuid())
-  username     String        @unique
-  pinCode      String        // bcrypt-hajautettu PIN-koodi
-  name         String
-  title        String        @default("Lähihoitaja")
-  phone        String?
-  role         String        @default("HOITAJA") // "HOITAJA" | "ADMIN"
-  mustChangePin Boolean      @default(false)
-  authVersion  Int           @default(0)
-  createdAt    DateTime      @default(now())
+  id            String        @id @default(uuid())
+  username      String        @unique
+  pinCode       String        // bcrypt-hajautettu PIN-koodi
+  name          String
+  title         String        @default("Lähihoitaja")
+  phone         String?
+  role          String        @default("HOITAJA") // "HOITAJA" | "ADMIN"
+  mustChangePin Boolean       @default(false)
+  authVersion   Int           @default(0)
+  createdAt     DateTime      @default(now())
 
   workShifts   WorkShift[]
   absences     Absence[]
@@ -28,16 +28,24 @@ model User {
 }
 
 model WorkShift {
-  id         String    @id @default(uuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  startTime  DateTime  @default(now())
-  startLat   Float?
-  startLng   Float?
-  endTime    DateTime?
-  endLat     Float?
-  endLng     Float?
-  isActive   Boolean   @default(true)
+  id                      String    @id @default(uuid())
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startTime               DateTime  @default(now())
+  startLat                Float?
+  startLng                Float?
+  startAddress            String?
+  startAddressSource      String?
+  startAddressRetrievedAt DateTime?
+  endTime                 DateTime?
+  endLat                  Float?
+  endLng                  Float?
+  endAddress              String?
+  endAddressSource        String?
+  endAddressRetrievedAt   DateTime?
+  forceEndedByAdminId     String?
+  forceEndedAt            DateTime?
+  isActive                Boolean   @default(true)
 }
 
 model Absence {

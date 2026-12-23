@@ -20,7 +20,8 @@ function createUsersRouter(socketTracker) {
         role: true,
         workShifts: {
           orderBy: { startTime: 'desc' },
-          take: 1
+          take: 1,
+          select: { id: true, startTime: true, endTime: true, isActive: true }
         },
         absences: {
           where: {
@@ -48,20 +49,7 @@ function createUsersRouter(socketTracker) {
       if (isWorking) status = 'TYÖVUOROSSA';
       else if (activeAbsence) status = 'POISSA';
 
-      const liveLocation = isWorking
-        ? liveMap.get(emp.id) ||
-          (latestShift.startLat != null && latestShift.startLng != null
-            ? {
-                userId: emp.id,
-                name: emp.name,
-                lat: latestShift.startLat,
-                lng: latestShift.startLng,
-                simulated: false,
-                shiftStartTime: latestShift.startTime,
-                updatedAt: latestShift.startTime
-              }
-            : null)
-        : null;
+      const liveLocation = isWorking ? liveMap.get(emp.id) || null : null;
 
       return {
         id: emp.id,

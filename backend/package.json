@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "RosaHoiva PWA Backend API (Express, Socket.io, Prisma, Web Push)",
   "main": "server.js",
+  "engines": { "node": ">=18" },
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",
