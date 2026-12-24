@@ -38,7 +38,13 @@ const socketTracker = setupSocket(io);
 
 app.set('trust proxy', trustProxyHops);
 app.disable('x-powered-by');
-app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginEmbedderPolicy: false,
+  // OSM requires web tile requests to include an accurate Referer. This policy
+  // sends the site's origin on cross-origin HTTPS requests without leaking paths.
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
+}));
 app.use(cors({ origin: originAllowed, methods: ['GET', 'POST', 'PATCH', 'DELETE'], allowedHeaders: ['Authorization', 'Content-Type'] }));
 app.use(express.json({ limit: '1mb' }));
 

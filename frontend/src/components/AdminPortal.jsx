@@ -119,7 +119,9 @@ export default function AdminPortal({ token, socket, onOpenChat, onAnnounce }) {
 
     const map = L.map(mapContainerRef.current).setView([60.1699, 24.9384], 12);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap'
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
+      // Let the browser use the tile server's standard cache headers.
+      referrerPolicy: 'strict-origin-when-cross-origin'
     }).addTo(map);
 
     mapInstanceRef.current = map;

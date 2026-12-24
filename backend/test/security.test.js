@@ -23,6 +23,11 @@ const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
 const CARE_ID = '22222222-2222-4222-8222-222222222222';
 const OTHER_CARE_ID = '33333333-3333-4333-8333-333333333333';
 
+test('HTTP referrer policy permits accurate cross-origin OSM tile requests', () => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(serverSource, /referrerPolicy:\s*\{\s*policy:\s*'strict-origin-when-cross-origin'/);
+});
+
 function identityAuth(req, res, next) {
   if (!req.headers.authorization) return res.status(401).json({ error: 'auth required' });
   req.user = req.headers.authorization === 'Bearer admin'

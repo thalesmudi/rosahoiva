@@ -10,6 +10,7 @@ const { createAuthMiddleware } = require('../src/middleware/auth');
 
 const NURSE_ID = '22222222-2222-4222-8222-222222222222';
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
+const SHIFT_ID = '33333333-3333-4333-8333-333333333333';
 const SECRET = process.env.JWT_SECRET;
 
 function makeApp(db, role = 'HOITAJA', reverseGeocode = async () => null, socketTracker = { setNurseLocation() {}, clearNurseLocation() {}, getActiveLocations: () => [] }) {
@@ -31,6 +32,37 @@ function userDatabase() {
     user: { findUnique: async ({ where }) => ({ id: where.id, username: where.id === ADMIN_ID ? 'admin' : 'worker', name: 'Test User', role: where.id === ADMIN_ID ? 'ADMIN' : 'HOITAJA', mustChangePin: false, authVersion: 0 }) }
   };
 }
+
+test('active shift endpoint returns only the caller active record in the expected response shape', async () => {
+  const active = { id: SHIFT_ID, isActive: true, endTime: null, startTime: new Date() };
+  let olderLookup = false;
+  const db = {
+    ...userDatabase(),
+    workShift: {
+      findFirst: async ({ where, orderBy, select }) => {
+        if (where.isActive === true) {
+          assert.equal(where.userId, NURSE_ID);
+          assert.equal(where.endTime, null);
+          assert.deepEqual(orderBy, [{ startTime: 'desc' }, { id: 'desc' }]);
+          assert.equal(select.isActive, true);
+          assert.equal(select.endTime, true);
+          return active;
+        }
+        olderLookup = true;
+        return null;
+      },
+      findMany: async () => []
+    }
+  };
+  const { app, token } = makeApp(db);
+  const response = await request(app).get('/shifts/my').set('Authorization', `Bearer ${token}`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, {
+    activeShift: { ...active, startTime: active.startTime.toISOString() },
+    history: [], hasOlderShifts: false, historyCursor: null
+  });
+  assert.equal(olderLookup, true);
+});
 
 test('shift start requires a real valid coordinate pair and persists server timestamp', async () => {
   let txCalls = 0;
@@ -80,6 +112,24 @@ test('a repeated shift start reuses the active shift instead of creating another
   assert.equal(locations.length, 0);
 });
 
+test('a concurrent serializable start returns the shift committed by the competing request', async () => {
+  const active = { id: SHIFT_ID, userId: NURSE_ID, isActive: true, endTime: null, startTime: new Date() };
+  const db = {
+    ...userDatabase(),
+    $transaction: async () => { const error = new Error('serialization conflict'); error.code = 'P2034'; throw error; },
+    workShift: { findFirst: async ({ where }) => {
+      assert.deepEqual(where, { userId: NURSE_ID, isActive: true, endTime: null });
+      return active;
+    } }
+  };
+  const { app, token } = makeApp(db);
+  const response = await request(app).post('/shifts/start').set('Authorization', `Bearer ${token}`)
+    .send({ lat: 60.17, lng: 24.94, timestamp: Date.now() });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.id, SHIFT_ID);
+  assert.equal(response.body.isActive, true);
+});
+
 test('a stale start retry cannot re-stamp its old coordinate as a live location', async () => {
   const active = { id: 'existing', userId: NURSE_ID, isActive: true, startTime: new Date() };
   let txCalls = 0;
@@ -102,7 +152,7 @@ test('a stale start retry cannot re-stamp its old coordinate as a live location'
 });
 
 test('end shift stores end time, permits missing final GPS, and rejects invalid coordinates', async () => {
-  let shift = { id: 'shift-1', userId: NURSE_ID, isActive: true, startTime: new Date('2026-12-23T08:00:00Z') };
+  let shift = { id: SHIFT_ID, userId: NURSE_ID, isActive: true, startTime: new Date('2026-12-23T08:00:00Z') };
   const db = {
     ...userDatabase(),
     $transaction: async (callback) => callback({ workShift: {
@@ -114,12 +164,43 @@ test('end shift stores end time, permits missing final GPS, and rejects invalid 
   const { app, emitted, token } = makeApp(db);
   const invalid = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ lat: 60, lng: 200 });
   assert.equal(invalid.status, 400);
-  const response = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({});
+  const response = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ shiftId: SHIFT_ID });
   assert.equal(response.status, 200);
   assert.equal(response.body.isActive, false);
   assert.equal(response.body.endLat, null);
   assert.ok(response.body.endTime);
   assert.equal(emitted.some((item) => item.room === `user_${NURSE_ID}` && item.event === 'shift_ended'), true);
+});
+
+test('ending a shift requires the backend-confirmed active shift id and cannot end a different shift', async () => {
+  let updates = 0;
+  const active = { id: SHIFT_ID, userId: NURSE_ID, isActive: true, endTime: null };
+  const db = {
+    ...userDatabase(),
+    $transaction: async (callback) => callback({ workShift: {
+      findFirst: async ({ where }) => {
+        assert.equal(where.userId, NURSE_ID);
+        assert.equal(where.isActive, true);
+        assert.equal(where.endTime, null);
+        return where.id === active.id && active.isActive ? active : null;
+      },
+      updateMany: async ({ where }) => {
+        assert.equal(where.id, SHIFT_ID);
+        assert.equal(where.userId, NURSE_ID);
+        assert.equal(where.isActive, true);
+        assert.equal(where.endTime, null);
+        updates++;
+        return { count: 1 };
+      },
+      findUnique: async () => ({ ...active, isActive: false })
+    } })
+  };
+  const { app, token } = makeApp(db);
+  const missingId = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({});
+  assert.equal(missingId.status, 400);
+  const staleId = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ shiftId: '44444444-4444-4444-8444-444444444444' });
+  assert.equal(staleId.status, 409);
+  assert.equal(updates, 0);
 });
 
 test('shift start and end still succeed when address provider is unavailable; no lookup for idempotent starts', async () => {
@@ -129,7 +210,7 @@ test('shift start and end still succeed when address provider is unavailable; no
     ...userDatabase(),
     $transaction: async (callback) => callback({ workShift: {
       findFirst: async () => shift?.isActive ? shift : null,
-      create: async ({ data }) => (shift = { id: 'shift-geocode', startTime: new Date(), ...data }),
+      create: async ({ data }) => (shift = { id: SHIFT_ID, startTime: new Date(), ...data }),
       updateMany: async ({ data }) => { shift = { ...shift, ...data }; return { count: 1 }; },
       findUnique: async () => shift
     } })
@@ -139,7 +220,7 @@ test('shift start and end still succeed when address provider is unavailable; no
   assert.equal((await start()).status, 201);
   assert.equal((await start()).status, 200);
   assert.equal(lookups, 1);
-  const end = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ lat: 60.18, lng: 24.95 });
+  const end = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ shiftId: SHIFT_ID, lat: 60.18, lng: 24.95 });
   assert.equal(end.status, 200);
   assert.equal(end.body.isActive, false);
   assert.equal(end.body.endLat, 60.18);
@@ -152,7 +233,7 @@ test('a successful Digitransit result is persisted with the corresponding shift 
     ...userDatabase(),
     $transaction: async (callback) => callback({ workShift: {
       findFirst: async () => shift?.isActive ? shift : null,
-      create: async ({ data }) => (shift = { id: 'shift-address', startTime: new Date(), ...data }),
+      create: async ({ data }) => (shift = { id: SHIFT_ID, startTime: new Date(), ...data }),
       updateMany: async ({ data }) => { shift = { ...shift, ...data }; return { count: 1 }; },
       findUnique: async () => shift
     } }),
@@ -168,7 +249,7 @@ test('a successful Digitransit result is persisted with the corresponding shift 
   assert.equal(started.body.startAddressSource, 'openaddresses');
   assert.equal(new Date(started.body.startAddressRetrievedAt).toISOString(), retrievedAt.toISOString());
 
-  const ended = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ lat: 60.18, lng: 24.95 });
+  const ended = await request(app).post('/shifts/end').set('Authorization', `Bearer ${token}`).send({ shiftId: started.body.id, lat: 60.18, lng: 24.95 });
   assert.equal(ended.status, 200);
   assert.equal(ended.body.endAddress, 'Mannerheimintie 1, Helsinki');
   assert.equal(ended.body.endLat, 60.18);

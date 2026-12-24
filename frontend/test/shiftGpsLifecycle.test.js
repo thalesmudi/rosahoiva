@@ -125,3 +125,22 @@ test('initial history response seeds shift state once and simultaneous resume si
   assert.equal(starts, 2);
   lifecycle.dispose();
 });
+
+test('a late initial response cannot overwrite a completed backend refresh after reconnect', async () => {
+  const socket = { ...makeEvents(), connected: true };
+  let resolveRefresh;
+  let observedShift = { id: 'previous-shift', isActive: true };
+  const lifecycle = createShiftGpsLifecycle({
+    socket, windowRef: makeEvents(), documentRef: { visibilityState: 'visible', ...makeEvents() }, autoSync: false,
+    getActiveShift: () => new Promise((resolve) => { resolveRefresh = resolve; }),
+    onActiveShift: (shift) => { observedShift = shift; },
+    startTracking() {}, stopTracking() {}
+  });
+  socket.trigger('connect');
+  resolveRefresh(null);
+  await settle();
+  assert.equal(observedShift, null);
+  assert.equal(lifecycle.applyInitial({ id: 'stale-shift', isActive: true }), false);
+  assert.equal(observedShift, null);
+  lifecycle.dispose();
+});

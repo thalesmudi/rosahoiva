@@ -206,6 +206,7 @@ export default function App() {
         {!isAdmin && (
           <div hidden={tab !== 'shifts'}>
             <ShiftsView
+              key={`${auth.user.id}:${auth.token}`}
               token={auth.token}
               user={auth.user}
               socket={socket}

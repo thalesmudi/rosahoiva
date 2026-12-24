@@ -4,6 +4,7 @@ import { apiFetch } from '../lib/api';
 import { createGpsTracker, geolocationErrorMessage, getCurrentPosition } from '../lib/gps';
 import AddressAttribution from './AddressAttribution';
 import { createShiftGpsLifecycle } from '../lib/shiftGpsLifecycle';
+import { confirmedActiveShift, isCurrentSession as sessionMatches } from '../lib/activeShift';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -35,6 +36,9 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
   const trackerRef = useRef(null);
   const lifecycleRef = useRef(null);
   const mountedRef = useRef(true);
+  const sessionRef = useRef({ token, userId: user?.id });
+  sessionRef.current = { token, userId: user?.id };
+  const isCurrentSession = () => sessionMatches(sessionRef.current, { token, userId: user?.id });
 
   socketRef.current = socket;
   if (!trackerRef.current) {
@@ -74,11 +78,22 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
 
   useEffect(() => {
     let active = true;
+    setActiveShift(null);
+    setHistory([]);
+    setHasOlderShifts(false);
+    setHistoryCursor(null);
+    setLoading(true);
+    setBusy(false);
+    setLoadingOlder(false);
+    setCoords(null);
+    setGpsStatus('GPS ei aktiivinen');
     async function loadShifts() {
       try {
         const data = await apiFetch('/api/shifts/my', { token });
         if (!active) return;
-        lifecycleRef.current?.applyInitial(data.activeShift);
+        const confirmed = confirmedActiveShift(data.activeShift);
+        const lifecycle = lifecycleRef.current;
+        if (!lifecycle || lifecycle.applyInitial(confirmed)) setActiveShift(confirmed);
         setHistory(data.history || []);
         setHasOlderShifts(Boolean(data.hasOlderShifts));
         setHistoryCursor(data.historyCursor || null);
@@ -96,7 +111,7 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
       active = false;
       stopGpsTracking(true);
     };
-  }, [token]);
+  }, [token, user?.id]);
 
   useEffect(() => {
     if (!socket) return;
@@ -111,7 +126,7 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
     let active = true;
     const lifecycle = createShiftGpsLifecycle({
       socket,
-      getActiveShift: async () => (await apiFetch('/api/shifts/my', { token })).activeShift,
+      getActiveShift: async () => confirmedActiveShift((await apiFetch('/api/shifts/my', { token })).activeShift),
       onActiveShift: (shift) => {
         if (!active) return;
         setActiveShift(shift);
@@ -130,7 +145,7 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
       lifecycle.dispose();
       if (lifecycleRef.current === lifecycle) lifecycleRef.current = null;
     };
-  }, [socket, token]);
+  }, [socket, token, user?.id]);
 
   async function loadOlderShifts() {
     if (loadingOlder || (!history.length && !historyCursor)) return;
@@ -140,6 +155,7 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
       const oldestId = history.length ? history[history.length - 1].id : historyCursor.olderThanId;
       const query = new URLSearchParams({ olderThan: oldest, olderThanId: oldestId });
       const data = await apiFetch(`/api/shifts/my?${query}`, { token });
+      if (!isCurrentSession()) return;
       setHistory((previous) => {
         const ids = new Set(previous.map((shift) => shift.id));
         return [...previous, ...(data.history || []).filter((shift) => !ids.has(shift.id))];
@@ -147,9 +163,9 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
       setHasOlderShifts(Boolean(data.hasOlderShifts));
       setHistoryCursor(data.historyCursor || null);
     } catch (err) {
-      onAnnounce?.(err.message);
+      if (isCurrentSession()) onAnnounce?.(err.message);
     } finally {
-      setLoadingOlder(false);
+      if (isCurrentSession()) setLoadingOlder(false);
     }
   }
 
@@ -160,24 +176,30 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
     try {
       // Start only after the user has granted location access and a fresh fix exists.
       position = await getCurrentPosition(navigator.geolocation);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !isCurrentSession()) return;
       setCoords(position);
       setGpsStatus(position.accuracy == null
         ? 'GPS aktiivinen; tarkkuutta ei saatu'
         : `GPS aktiivinen (±${position.accuracy} m)`);
     } catch (err) {
-      setCoords(null);
-      setGpsStatus(geolocationErrorMessage(err));
-      onAnnounce?.(geolocationErrorMessage(err));
-      setBusy(false);
+      if (isCurrentSession()) {
+        setCoords(null);
+        setGpsStatus(geolocationErrorMessage(err));
+        onAnnounce?.(geolocationErrorMessage(err));
+        setBusy(false);
+      }
       return;
     }
     try {
       const shift = await apiFetch('/api/shifts/start', {
         token, method: 'POST', body: { lat: position.lat, lng: position.lng, accuracy: position.accuracy, timestamp: position.timestamp }
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !isCurrentSession()) return;
+      if (!confirmedActiveShift(shift)) {
+        throw new Error('Palvelin ei vahvistanut aktiivista työvuoroa. Päivitä näkymä.');
+      }
       setActiveShift(shift);
+      lifecycleRef.current?.applyInitial(shift);
       setHistory((previous) => [shift, ...previous.filter((item) => item.id !== shift.id)]);
       setCoords(position);
       setGpsStatus(position.accuracy == null
@@ -187,10 +209,25 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
       else setGpsStatus('Työvuoro alkoi. GPS käynnistyy yhteyden palauduttua.');
       onAnnounce?.('Työvuoro aloitettu. GPS-seuranta on käynnissä työvuoron ajan.');
     } catch (err) {
-      setGpsStatus('Sijainti saatiin, mutta työvuoron aloitus epäonnistui. Yritä uudelleen.');
-      onAnnounce?.(err.message);
+      if (isCurrentSession()) {
+        let confirmed = null;
+        if (err.status === 409) {
+          try { confirmed = confirmedActiveShift((await apiFetch('/api/shifts/my', { token })).activeShift); }
+          catch { /* Keep the original start error when reconciliation is unavailable. */ }
+        }
+        if (!isCurrentSession()) return;
+        if (confirmed) {
+          setActiveShift(confirmed);
+          setHistory((previous) => [confirmed, ...previous.filter((item) => item.id !== confirmed.id)]);
+          if (!socket || socket.connected) startGpsTracking();
+          onAnnounce?.('Työvuoro on jo aktiivinen.');
+        } else {
+          setGpsStatus('Sijainti saatiin, mutta työvuoron aloitus epäonnistui. Yritä uudelleen.');
+          onAnnounce?.(err.message);
+        }
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentSession()) setBusy(false);
     }
   }
 
@@ -202,23 +239,28 @@ export default function ShiftsView({ token, user, socket, onAnnounce }) {
     try {
       let position = null;
       try { position = await getCurrentPosition(navigator.geolocation); }
-      catch (err) { setGpsStatus(`GPS pysäytetty. Lopetuspaikkaa ei saatu: ${geolocationErrorMessage(err)}`); }
+      catch (err) {
+        if (isCurrentSession()) setGpsStatus(`GPS pysäytetty. Lopetuspaikkaa ei saatu: ${geolocationErrorMessage(err)}`);
+      }
+      if (!isCurrentSession()) return;
       const shift = await apiFetch('/api/shifts/end', {
         token,
         method: 'POST',
-        body: position ? { lat: position.lat, lng: position.lng } : {}
+        body: { shiftId: activeShift.id, ...(position ? { lat: position.lat, lng: position.lng } : {}) }
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !isCurrentSession()) return;
       setActiveShift(null);
       setHistory((previous) => previous.map((item) => item.id === shift.id ? shift : item));
       if (position) setGpsStatus('GPS-seuranta pysäytetty');
       onAnnounce?.('Työvuoro lopetettu ja GPS-seuranta pysäytetty.');
     } catch (err) {
-      onAnnounce?.(err.message);
-      // Reconcile with the backend before deciding whether tracking can resume.
-      await lifecycleRef.current?.sync();
+      if (isCurrentSession()) {
+        onAnnounce?.(err.message);
+        // Reconcile with the backend before deciding whether tracking can resume.
+        await lifecycleRef.current?.sync();
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentSession()) setBusy(false);
     }
   }
 

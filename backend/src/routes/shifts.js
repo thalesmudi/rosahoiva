@@ -93,7 +93,8 @@ function createShiftsRouter(io, socketTracker, {
         const weekStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
         [activeShift, history] = await Promise.all([
           prisma.workShift.findFirst({
-            where: { userId: req.user.id, isActive: true },
+            where: { userId: req.user.id, isActive: true, endTime: null },
+            orderBy: [{ startTime: 'desc' }, { id: 'desc' }],
             select: { id: true, startTime: true, startAddress: true, startAddressSource: true, startAddressRetrievedAt: true, endTime: true, endAddress: true, endAddressSource: true, endAddressRetrievedAt: true, isActive: true }
           }),
           prisma.workShift.findMany({
@@ -169,7 +170,7 @@ function createShiftsRouter(io, socketTracker, {
     }
     try {
       const outcome = await prisma.$transaction(async (tx) => {
-        const existing = await tx.workShift.findFirst({ where: { userId: req.user.id, isActive: true } });
+        const existing = await tx.workShift.findFirst({ where: { userId: req.user.id, isActive: true, endTime: null }, orderBy: [{ startTime: 'desc' }, { id: 'desc' }] });
         if (existing) return { shift: existing, created: false };
         const shift = await tx.workShift.create({
           data: { userId: req.user.id, startLat: position.lat, startLng: position.lng, isActive: true }
@@ -205,20 +206,32 @@ function createShiftsRouter(io, socketTracker, {
       io.to('admins').emit('employee_status_changed', { userId: req.user.id, isActive: true, shift: responseShift });
       return res.status(outcome.created ? 201 : 200).json(responseShift);
     } catch (err) {
-      if (err?.code === 'P2034') return res.status(409).json({ error: 'Työvuoron aloitus muuttui samanaikaisesti. Päivitä näkymä ja yritä uudelleen.' });
+      if (err?.code === 'P2034') {
+        const concurrentShift = await prisma.workShift.findFirst({
+          where: { userId: req.user.id, isActive: true, endTime: null },
+          orderBy: [{ startTime: 'desc' }, { id: 'desc' }]
+        }).catch(() => null);
+        if (concurrentShift) {
+          io.to('admins').emit('employee_status_changed', { userId: req.user.id, isActive: true, shift: concurrentShift });
+          return res.status(200).json(concurrentShift);
+        }
+        return res.status(409).json({ error: 'Työvuoron aloitus muuttui samanaikaisesti. Päivitä näkymä ja yritä uudelleen.' });
+      }
       return next(err);
     }
   });
 
   router.post('/end', authMiddleware, async (req, res, next) => {
+    const shiftId = typeof req.body?.shiftId === 'string' ? req.body.shiftId : '';
+    if (!UUID_PATTERN.test(shiftId)) return res.status(400).json({ error: 'Aktiivisen työvuoron tunnus puuttuu tai on virheellinen' });
     const position = parseCoordinates(req.body);
     if (!position.valid) return res.status(400).json({ error: 'Lopetussijainti ei ole kelvollinen' });
     try {
       let result = await prisma.$transaction(async (tx) => {
-        const activeShift = await tx.workShift.findFirst({ where: { userId: req.user.id, isActive: true } });
+        const activeShift = await tx.workShift.findFirst({ where: { id: shiftId, userId: req.user.id, isActive: true, endTime: null } });
         if (!activeShift) return null;
         const update = await tx.workShift.updateMany({
-          where: { id: activeShift.id, userId: req.user.id, isActive: true },
+          where: { id: activeShift.id, userId: req.user.id, isActive: true, endTime: null },
           data: { endTime: new Date(), endLat: position.lat, endLng: position.lng, isActive: false }
         });
         if (update.count !== 1) return null;
